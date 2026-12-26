@@ -90,6 +90,8 @@ function createHarness(options = {}) {
     cancel: async () => ({ accepted: true }),
   }
 
+  if (options.splitCatalog) delete controller.modelCatalog
+
   let handler = null
   const ctx = {
     get(key) {
@@ -102,6 +104,14 @@ function createHarness(options = {}) {
         }
       }
       if (key === 'sessionController') return controller
+      if (key === 'modelController' && options.splitCatalog) {
+        return {
+          async catalog() {
+            calls.push(['catalog'])
+            return CATALOG
+          },
+        }
+      }
       return undefined
     },
     on() {},
@@ -176,6 +186,24 @@ test('GET /models returns the trimmed catalog', async () => {
   })
   assert.deepEqual(payload.data.failures, [
     { id: 'broken', name: 'Broken', message: 'no credentials' },
+  ])
+})
+
+test('split model controller serves /models and resolves bare model IDs', async () => {
+  const { handler, calls } = createHarness({ splitCatalog: true })
+  const { payload } = await request(handler, { url: '/dsh-relay/models' })
+  assert.equal(payload.ok, true, JSON.stringify(payload))
+  assert.equal(payload.data.providers[0].id, 'deepseek')
+
+  const result = await request(handler, {
+    method: 'POST',
+    url: '/dsh-relay/delegate',
+    body: { instruction: 'do it', workspace: 'D:\\ws', model: 'deepseek-v4.1-flash' },
+  })
+  assert.equal(result.payload.ok, true, JSON.stringify(result.payload))
+  assert.equal(result.payload.data.model.provider, 'deepseek')
+  assert.deepEqual(calls.map(([name]) => name), [
+    'catalog', 'create', 'catalog', 'selectModel', 'prompt',
   ])
 })
 
